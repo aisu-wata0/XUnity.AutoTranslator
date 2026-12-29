@@ -1,5 +1,7 @@
 ﻿# XUnity Auto Translator
 
+**AIsu fork** · [Setup and configuration](AIsu.md) · [Game-to-server HTTP API](AIsu-API.md)
+
 ## Index
  * [Introduction](#introduction)
  * [Plugin Frameworks](#plugin-frameworks)
