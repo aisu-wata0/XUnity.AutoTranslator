@@ -2369,6 +2369,10 @@ namespace XUnity.AutoTranslator.Plugin.Core
                {
                   onTextStabilized( text );
                }
+               else if( endpoint?.Endpoint is AIsuEndpoint aisu )
+               {
+                  CoroutineHelper.Start( WaitForAIsuText( ui, info, text, aisu, onTextStabilized ) );
+               }
                else
                {
                   var delay = endpoint?.TranslationDelay ?? Settings.DefaultTranslationDelay;
@@ -2395,7 +2399,8 @@ namespace XUnity.AutoTranslator.Plugin.Core
          }
          else if( allowStartTranslationLater ) // this should only be called for immediate UI translation, theoreticalaly
          {
-            var delay = endpoint?.TranslationDelay ?? Settings.DefaultTranslationDelay;
+            var delay = endpoint?.Endpoint is AIsuEndpoint local
+               ? local.DelayMs / 1000f : ( endpoint?.TranslationDelay ?? Settings.DefaultTranslationDelay );
 
             CoroutineHelper.Start(
                WaitForTextStablization(
@@ -2521,6 +2526,35 @@ namespace XUnity.AutoTranslator.Plugin.Core
       /// the text has stopped changing. This is important for 'story'
       /// mode text, which 'scrolls' into place slowly.
       /// </summary>
+      private IEnumerator WaitForAIsuText( object ui, TextTranslationInfo info, string initial, AIsuEndpoint endpoint, Action<string> complete )
+      {
+         var watch = System.Diagnostics.Stopwatch.StartNew();
+         var stability = new AIsuStability( initial, endpoint.InitialDelay( ui ), endpoint.TypingDelayMs );
+         try
+         {
+            do
+            {
+               yield return null; // Let the setter and other hooks finish, even for zero delay.
+               if( ui is UnityEngine.Object obj && !obj ) yield break;
+               var current = ui.GetText( info );
+               var now = watch.ElapsedMilliseconds;
+               if( stability.Ready( current, now ) )
+               {
+                  // The callback synchronously creates the jobs, including rich-text fragments.
+                  info.AIsuStabilizationMs = (int)now;
+                  complete( current ?? string.Empty );
+                  yield break;
+               }
+            }
+            while( watch.ElapsedMilliseconds < endpoint.MaxWaitMs );
+         }
+         finally
+         {
+            info.AIsuStabilizationMs = null;
+            info.IsStabilizingText = false;
+         }
+      }
+
       private IEnumerator WaitForTextStablization( object ui, TextTranslationInfo info, float delay, int maxTries, int currentTries, Action<string> onTextStabilized, Action onMaxTriesExceeded )
       {
          yield return null; // wait a single frame to allow any external plugins to complete their hooking logic

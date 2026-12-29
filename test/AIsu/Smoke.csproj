@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <RootNamespace>AIsu.Tests</RootNamespace>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="XUnity.AutoTranslator.Plugin.Core">
+      <HintPath>..\..\src\XUnity.AutoTranslator.Plugin.Core\bin\AIsu\net6.0\XUnity.AutoTranslator.Plugin.Core.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

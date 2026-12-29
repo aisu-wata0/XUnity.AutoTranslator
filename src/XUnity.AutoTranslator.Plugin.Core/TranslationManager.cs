@@ -139,6 +139,8 @@ namespace XUnity.AutoTranslator.Plugin.Core
 
             // add built-in endpoint
             dynamicTypes.Add( typeof( PassthroughTranslateEndpoint ) );
+            if( Settings.ServiceEndpoint == "AIsu" || Settings.FallbackServiceEndpoint == "AIsu" )
+               dynamicTypes.Add( typeof( AIsuEndpoint ) );
 
             foreach( var type in dynamicTypes )
             {

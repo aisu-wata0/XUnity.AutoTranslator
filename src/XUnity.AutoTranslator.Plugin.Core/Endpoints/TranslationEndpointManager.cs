@@ -315,14 +315,10 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
       {
          var untranslatedText = job.Key.PrepareUntranslatedText( unpreparedUntranslatedText );
          var info = job.UntranslatedTextInfo;
-         if( info != null )
-         {
-            return new UntranslatedTextInfo( untranslatedText, info.ContextBefore, info.ContextAfter );
-         }
-         else
-         {
-            return new UntranslatedTextInfo( untranslatedText );
-         }
+         var prepared = info == null ? new UntranslatedTextInfo( untranslatedText )
+            : new UntranslatedTextInfo( untranslatedText, info.ContextBefore, info.ContextAfter );
+         prepared.AIsu = job.AIsu;
+         return prepared;
       }
 
       public void HandleNextBatch()

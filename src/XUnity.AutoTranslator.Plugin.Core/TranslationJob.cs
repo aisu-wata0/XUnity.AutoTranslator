@@ -40,6 +40,7 @@ namespace XUnity.AutoTranslator.Plugin.Core
       public UntranslatedText Key { get; private set; }
 
       public UntranslatedTextInfo UntranslatedTextInfo { get; set; }
+      internal AIsuCapture AIsu { get; private set; }
 
       public string TranslatedText { get; set; }
 
@@ -73,6 +74,8 @@ namespace XUnity.AutoTranslator.Plugin.Core
          bool allowFallback )
       {
          AllowFallback = allowFallback || AllowFallback;
+         if( AIsu == null && Endpoint.Endpoint is AIsuEndpoint aisu )
+            AIsu = aisu.Capture( ui ?? context?.Component );
 
          if( UntranslatedTextInfo == null && untranslatedTextInfo != null )
          {
