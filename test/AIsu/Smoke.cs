@@ -1,13 +1,21 @@
 using System;
 using System.Reflection;
+using System.IO;
+using ExIni;
+using XUnity.AutoTranslator.Plugin.Core;
 using System.Threading;
 using XUnity.AutoTranslator.Plugin.Core.Endpoints;
 using XUnity.AutoTranslator.Plugin.Core.Endpoints.Http;
 using XUnity.AutoTranslator.Plugin.Core.Web;
 
 // Run from the Node smoke fixture. Uses the built Mono assembly and XUnity HTTP transport.
-sealed class Smoke : IInitializationContext, IHttpRequestCreationContext, IHttpTranslationExtractionContext
+sealed class Smoke : IPluginEnvironment, IInitializationContext, IHttpRequestCreationContext, IHttpTranslationExtractionContext
 {
+   public string ConfigPath {get;} = Path.GetTempFileName();
+   public string TranslationPath => "";
+   public bool AllowDefaultInitializeHarmonyDetourBridge => false;
+   public IniFile Preferences {get;} = new IniFile();
+   public void SaveConfig() => Preferences.Save(ConfigPath);
    public string TranslatorDirectory => "";
    public string SourceLanguage => "ja";
    public string DestinationLanguage => "en";
@@ -23,7 +31,7 @@ sealed class Smoke : IInitializationContext, IHttpRequestCreationContext, IHttpT
    public T GetOrCreateSetting<T>(string section, string key, T value) =>
       key == "Port" ? (T)(object)port : key == "Profile" ? (T)(object)"Smoke" : value;
    public T GetOrCreateSetting<T>(string section, string key) => throw new NotSupportedException();
-   public void SetSetting<T>(string s, string k, T v) => throw new NotSupportedException();
+   public void SetSetting<T>(string s, string k, T v) => Preferences[s][k].Value = v.ToString();
    public void DisableCertificateChecksFor(params string[] hosts) => throw new NotSupportedException();
    public void DisableSpamChecks() => throw new NotSupportedException();
    public void SetTranslationDelay(float seconds) { if(seconds < 0.1f) throw new Exception(); }
@@ -70,6 +78,33 @@ sealed class Smoke : IInitializationContext, IHttpRequestCreationContext, IHttpT
          catch(FormatException) { continue; }
          throw new Exception("Invalid batch accepted");
       }
-      Console.WriteLine("AIsu debounce and Mono HTTP round trip passed");
+      try
+      {
+         var core = "XUnity.AutoTranslator.Plugin.Core.";
+         var env = asm.GetType(core+"PluginEnvironment",true);
+         env.GetField("Current").SetValue(null,c);
+         var type = endpoint.GetType();
+         var snapshot = type.GetMethod("Snapshot",flags);
+         var settings = (SimpleJSON.JSONNode)snapshot.Invoke(endpoint,null);
+         settings["DelayMs"]=17;
+         settings["MaxCharactersPerTranslation"]=200;
+         settings["SendMetadata"]=false;
+         type.GetMethod("Configure",flags).Invoke(endpoint,new object[]{SimpleJSON.JSON.Parse(settings.ToString())});
+         var saved = IniFile.FromFile(c.ConfigPath);
+         if(saved["AIsu"]["DelayMs"].Value!="17" || saved["Behaviour"]["MaxCharactersPerTranslation"].Value!="200")
+            throw new Exception("Config write failed");
+         var body = type.GetMethod("PollBody",flags).Invoke(endpoint,null).ToString();
+         var request = new XUnityWebRequest("POST","http://127.0.0.1:"+c.port+"/api/poll",body);
+         request.Headers["X-AIsu"]="1";
+         var reply = new XUnityWebClient().Send(request);
+         for(int i=0;i<500 && reply.keepWaiting;i++)Thread.Sleep(10);
+         if(reply.Data!="{}")throw new Exception("Poll failed "+reply.Data,reply.Error);
+         File.WriteAllText(c.ConfigPath,"開始=Start\nbad=   \n開始=\nmissing\nbroken=\\uZZZZ\n終了=End\\nnow\n");
+         var cache = asm.GetType(core+"TextTranslationCache",true);
+         var entries = (System.Collections.Generic.Dictionary<string,string>)cache.GetMethod("ReadAIsuFile",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{c.ConfigPath});
+         if(entries.Count!=2 || entries["開始"]!="Start" || entries["終了"]!="End\nnow")throw new Exception("Invalid file parsing");
+      }
+      finally { File.Delete(c.ConfigPath); }
+      Console.WriteLine("AIsu debounce, bridge, file parsing and HTTP round trip passed");
    }
 }

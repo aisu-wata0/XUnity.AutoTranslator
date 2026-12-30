@@ -1,0 +1,1 @@
+When changing fork code, publish a new GitHub release on aisu-wata0/XUnity.AutoTranslator. Include the complete fork version in release archive names, downloadable executables and checksum filenames. Preserve loader-required DLL names.

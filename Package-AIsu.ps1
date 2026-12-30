@@ -53,7 +53,21 @@ try {
             }
         } finally { $zip.Dispose() }
         if ($found -ne 1) { throw "Missing or duplicate payload in $name" }
-        (Get-FileHash $file.FullName).Hash.ToLowerInvariant() + '  ' + $name
+        $asset = $name.Replace('-5.6.4.zip','-5.6.4.aisu.1.1.zip').Replace('-2.1.0.zip','-2.1.0-5.6.4.aisu.1.1.zip')
+        $dest = Join-Path $file.DirectoryName $asset
+        Copy-Item -LiteralPath $file.FullName -Destination $dest
+        if ($name -like '*ReiPatcher*') {
+            $archive = [IO.Compression.ZipFile]::Open($dest,'Update')
+            try {
+                $old = $archive.Entries | Where-Object Name -eq 'SetupReiPatcherAndAutoTranslator.exe'
+                $new = $archive.CreateEntry('SetupReiPatcherAndAutoTranslator-5.6.4.aisu.1.1.exe')
+                $inputStream = $old.Open()
+                $outputStream = $new.Open()
+                try { $inputStream.CopyTo($outputStream) } finally { $outputStream.Dispose(); $inputStream.Dispose() }
+                $old.Delete()
+            } finally { $archive.Dispose() }
+        }
+        (Get-FileHash $dest).Hash.ToLowerInvariant() + '  ' + $asset
     }
     $checksums | Set-Content dist/SHA256SUMS.txt -Encoding ascii
 } finally { Pop-Location }

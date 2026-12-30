@@ -219,6 +219,11 @@ namespace XUnity.AutoTranslator.Plugin.Core
                if( _pluginDirectory == null )
                {
                   LoadTranslationsInFile( mainTranslationFile, true, true, AddTranslationSplitterRegex, AddTranslationRegex, AddTranslation );
+                  if( Settings.ServiceEndpoint == "AIsu" && _fileWatcher == null )
+                  {
+                     _previousFile = new Dictionary<string,string>( _translations );
+                     _lastWrite = File.GetLastWriteTimeUtc( mainTranslationFile ).Ticks;
+                  }
                }
                foreach( var fullFileName in GetTranslationFiles().Except( new[] { mainTranslationFile, substitutionFile, preprocessorsFile, postprocessorsFile }, StringComparer.OrdinalIgnoreCase ) )
                {
@@ -811,6 +816,95 @@ namespace XUnity.AutoTranslator.Plugin.Core
          _kvpPackages.Add( package );
       }
 
+      private readonly System.Diagnostics.Stopwatch _fileClock = System.Diagnostics.Stopwatch.StartNew();
+      private long _nextCheck;
+      private long _lastWrite = -1;
+      private long _observed;
+      private volatile Dictionary<string,string> _changes;
+      private volatile bool _reading;
+      private Dictionary<string,string> _previousFile;
+
+      internal static Dictionary<string,string> ReadAIsuFile( string path )
+      {
+         var entries = new Dictionary<string,string>();
+         using( var reader = new StreamReader( path, new UTF8Encoding( false, true ), true ) )
+         {
+            string line;
+            while( ( line = reader.ReadLine() ) != null )
+            {
+               try
+               {
+                  var parts = TextHelper.ReadTranslationLineAndDecode( line );
+                  if( parts == null || parts[0].IsNullOrWhiteSpace() || parts[1].IsNullOrWhiteSpace()
+                     || parts[0].StartsWith( "r:" ) || parts[0].StartsWith( "sr:" ) ) continue;
+                  entries[parts[0]] = parts[1];
+               }
+               catch( Exception ) { /* Ignore malformed escapes in this line only. */ }
+            }
+         }
+         return entries;
+      }
+
+      internal void UpdateAIsuWatcher( AutoTranslationPlugin plugin, bool enabled )
+      {
+         // A stock directory watcher, if explicitly enabled, already handles these edits.
+         if( !enabled || _fileWatcher != null || _reading || _fileClock.ElapsedMilliseconds < _nextCheck ) return;
+         _nextCheck = _fileClock.ElapsedMilliseconds + 500;
+         var path = Settings.AutoTranslationsFilePath;
+         if( !System.Threading.Monitor.TryEnter( _writeToFileSync ) ) return;
+         try { CheckAIsuFile( plugin, path ); }
+         finally { System.Threading.Monitor.Exit( _writeToFileSync ); }
+      }
+
+      private void CheckAIsuFile( AutoTranslationPlugin plugin, string path )
+      {
+         var stamp = File.GetLastWriteTimeUtc( path ).Ticks;
+         if( _changes != null )
+         {
+            var file = _changes;
+            _changes = null;
+            if( _observed == stamp )
+            {
+               var previous = _previousFile;
+               _previousFile = file;
+               _lastWrite = stamp;
+               if( previous != null )
+               {
+                  var edits = new Dictionary<string,string>();
+                  foreach( var pair in file )
+                  {
+                     if( previous.TryGetValue( pair.Key, out var old ) && old == pair.Value ) continue;
+                     if( _translations.TryGetValue( pair.Key, out var existing ) && existing == pair.Value ) continue;
+                     edits[pair.Key] = pair.Value;
+                  }
+                  if( edits.Count > 0 ) plugin.ApplyAIsuFile( edits );
+               }
+            }
+         }
+         if( stamp == _lastWrite ) return;
+         if( _observed != stamp ) { _observed = stamp; return; }
+         if( !File.Exists( path ) ) { _previousFile = new Dictionary<string,string>(); _lastWrite = stamp; return; }
+         _reading = true;
+         System.Threading.ThreadPool.QueueUserWorkItem( _ =>
+         {
+            try { _changes = ReadAIsuFile( path ); }
+            catch( IOException ) { /* The editor may still have the file open. */ }
+            catch( Exception e ) { XuaLogger.AutoTranslator.Warn( e, "Unable to read AIsu translation edits." ); }
+            finally { _reading = false; }
+         } );
+      }
+
+      internal Dictionary<string,string> AIsuEntries => _translations;
+
+      internal void ReplaceAIsu( string key, string value, bool persist )
+      {
+         if( _translations.TryGetValue( key, out var old ) && _reverseTranslations.TryGetValue( old, out var original ) && original == key )
+            _reverseTranslations.Remove( old );
+         AddTranslation( key, value, TranslationScopes.None );
+         if( persist ) QueueNewTranslationForDisk( key, value );
+         else lock( _writeToFileSync ) _newTranslations.Remove( key );
+      }
+
       private void SaveNewTranslationsToDisk()
       {
          if( _newTranslations.Count > 0 )
@@ -822,6 +916,8 @@ namespace XUnity.AutoTranslator.Plugin.Core
                   _fileWatcher?.Disable();
                   try
                   {
+                     // Ignore our own appends only if no external change is still pending.
+                     var ownWrite = _previousFile != null && _lastWrite == File.GetLastWriteTimeUtc( Settings.AutoTranslationsFilePath ).Ticks;
                      using( var stream = File.Open( Settings.AutoTranslationsFilePath, FileMode.Append, FileAccess.Write ) )
                      using( var writer = new StreamWriter( stream, Encoding.UTF8 ) )
                      {
@@ -830,6 +926,11 @@ namespace XUnity.AutoTranslator.Plugin.Core
                            writer.WriteLine( TextHelper.Encode( kvp.Key ) + '=' + TextHelper.Encode( kvp.Value ) );
                         }
                         writer.Flush();
+                     }
+                     if( ownWrite )
+                     {
+                        foreach( var pair in _newTranslations ) _previousFile[pair.Key] = pair.Value;
+                        _lastWrite = File.GetLastWriteTimeUtc( Settings.AutoTranslationsFilePath ).Ticks;
                      }
                      _newTranslations.Clear();
                   }
@@ -1088,6 +1189,9 @@ namespace XUnity.AutoTranslator.Plugin.Core
 
       public bool TryGetTranslation( UntranslatedText key, bool allowRegex, bool allowToken, int scope, out string value )
       {
+         var plugin = AutoTranslationPlugin.Current;
+         if( plugin?.TextCache == this && plugin.TranslationManager?.CurrentEndpoint?.Endpoint is Endpoints.AIsuEndpoint local &&
+             local.RuleValues.TryGetValue( key.TemplatedOriginal_Text, out value ) ) return true;
          bool result;
          string untemplated;
          string unmodifiedValue;

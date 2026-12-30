@@ -392,6 +392,10 @@ namespace XUnity.AutoTranslator.Plugin.Core
                new LabelViewModel( "Version: ", () => PluginData.Version ),
                new LabelViewModel( "Plugin status: ", () => Settings.IsShutdown ? "Shutdown" : "Running" ),
                new LabelViewModel( "Translator status: ", GetCurrentEndpointStatus ),
+               new LabelViewModel( "AIsu requests / lines: ", () => TranslationManager.CurrentEndpoint?.Endpoint is AIsuEndpoint a ? $"{a.Requests} / {a.Sent}" : "-" ),
+               new LabelViewModel( "Cache hits / fast skips: ", () => TranslationManager.CurrentEndpoint?.Endpoint is AIsuEndpoint a ? $"{a.Hits} / {a.Skipped}" : "-" ),
+               new LabelViewModel( "Stabilizing / pending: ", () => TranslationManager.CurrentEndpoint?.Endpoint is AIsuEndpoint a ? $"{a.Waiting} / {a.Pending}" : "-" ),
+               new LabelViewModel( "Delay / typing (ms): ", () => TranslationManager.CurrentEndpoint?.Endpoint is AIsuEndpoint a ? $"{a.DelayMs} / {a.TypingDelayMs}" : "-" ),
                new LabelViewModel( "Running translations: ", () => $"{(TranslationManager.OngoingTranslations)}" ),
                new LabelViewModel( "Served translations: ", () => $"{Settings.TranslationCount} / {Settings.MaxTranslationsBeforeShutdown}" ),
                new LabelViewModel( "Queued translations: ", () => $"{(TranslationManager.UnstartedTranslations)} / {Settings.MaxUnstartedJobs}" ),
@@ -989,6 +993,12 @@ namespace XUnity.AutoTranslator.Plugin.Core
 
          if( info != null && info.IsStabilizingText == true )
          {
+            if( TranslationManager.CurrentEndpoint?.Endpoint is AIsuEndpoint local && info.PendingAIsuText != null )
+            {
+               if( text != null && !text.StartsWith( info.PendingAIsuText, StringComparison.Ordinal ) && text != info.TranslatedText )
+                  local.Observe( ui, info.PendingAIsuText, null );
+               info.PendingAIsuText = text;
+            }
             return TranslateImmediate( ui, text, info, ignoreComponentState, tc );
          }
 
@@ -1434,6 +1444,7 @@ namespace XUnity.AutoTranslator.Plugin.Core
             {
                var untemplatedTranslation = textKey.Untemplate( textKey.TemplatedOriginal_Text );
                var isPartial = tc.IsPartial( textKey.TemplatedOriginal_Text, scope );
+               if( !isPartial && TranslationManager.CurrentEndpoint?.Endpoint is AIsuEndpoint observer ) observer.Observe( ui, originalText, untemplatedTranslation );
                SetTranslatedText( ui, untemplatedTranslation, !isPartial ? originalText : null, info );
                return untemplatedTranslation;
             }
@@ -2105,6 +2116,7 @@ namespace XUnity.AutoTranslator.Plugin.Core
                if( context == null ) // never set text if operation is contextualized (only a part translation)
                {
                   var isPartial = tc.IsPartial( textKey.TemplatedOriginal_Text, scope );
+                  if( !isPartial && TranslationManager.CurrentEndpoint?.Endpoint is AIsuEndpoint observer ) observer.Observe( ui, text, untemplatedTranslation );
                   SetTranslatedText( ui, untemplatedTranslation, !isPartial ? text : null, info );
                }
                return untemplatedTranslation;
@@ -2529,14 +2541,19 @@ namespace XUnity.AutoTranslator.Plugin.Core
       private IEnumerator WaitForAIsuText( object ui, TextTranslationInfo info, string initial, AIsuEndpoint endpoint, Action<string> complete )
       {
          var watch = System.Diagnostics.Stopwatch.StartNew();
+         info.PendingAIsuText = initial; endpoint.Waiting++;
          var stability = new AIsuStability( initial, endpoint.InitialDelay( ui ), endpoint.TypingDelayMs );
          try
          {
             do
             {
                yield return null; // Let the setter and other hooks finish, even for zero delay.
-               if( ui is UnityEngine.Object obj && !obj ) yield break;
+               var previous = info.PendingAIsuText;
+               if( ui is UnityEngine.Object obj && !obj ) { endpoint.Observe( null, previous, null ); yield break; }
                var current = ui.GetText( info );
+               if( !string.IsNullOrEmpty(previous) && current != previous && (current == null || !current.StartsWith(previous, StringComparison.Ordinal)) && current != info.TranslatedText )
+                  endpoint.Observe( ui, previous, null );
+               info.PendingAIsuText = current;
                var now = watch.ElapsedMilliseconds;
                if( stability.Ready( current, now ) )
                {
@@ -2550,6 +2567,7 @@ namespace XUnity.AutoTranslator.Plugin.Core
          }
          finally
          {
+            info.PendingAIsuText = null; endpoint.Waiting--;
             info.AIsuStabilizationMs = null;
             info.IsStabilizingText = false;
          }
@@ -3020,7 +3038,11 @@ namespace XUnity.AutoTranslator.Plugin.Core
          var translationType = job.TranslationType;
          var shouldPersist = job.ShouldPersistTranslation;
 
-         if( job.Key.IsTemplated && Settings.GenerateStaticSubstitutionTranslations )
+         if( job.FromRule && job.Endpoint.Endpoint is AIsuEndpoint local )
+         {
+            local.RuleValues[job.Key.TemplatedOriginal_Text] = job.TranslatedText;
+         }
+         else if( job.Key.IsTemplated && Settings.GenerateStaticSubstitutionTranslations )
          {
             bool addedTemplatedTranslation = false;
 
@@ -3210,7 +3232,7 @@ namespace XUnity.AutoTranslator.Plugin.Core
          }
       }
 
-      private UntranslatedText GetCacheKey( string originalText, bool isFromSpammingComponent )
+      internal UntranslatedText GetCacheKey( string originalText, bool isFromSpammingComponent )
       {
          if( isFromSpammingComponent && CachedKeys.Count < Settings.MaxImguiKeyCacheCount )
          {
@@ -3224,6 +3246,48 @@ namespace XUnity.AutoTranslator.Plugin.Core
          }
 
          return new UntranslatedText( originalText, isFromSpammingComponent, !isFromSpammingComponent, Settings.FromLanguageUsesWhitespaceBetweenWords, true, Settings.TemplateAllNumberAway );
+      }
+
+      internal void ApplyAIsu( string source, string translation, UntranslatedText key )
+      {
+         key = key ?? GetCacheKey( source, false );
+         var value = TranslationManager.CurrentEndpoint.ReplaceAIsu( key, translation, false );
+         var original = key.TemplatedOriginal_Text;
+         TextCache.ReplaceAIsu( original, value, true );
+         RefreshAIsu( new Dictionary<string,string> { { original, value } } );
+      }
+
+      internal void ApplyAIsuFile( Dictionary<string,string> edits )
+      {
+         foreach( var pair in edits )
+         {
+            TextCache.ReplaceAIsu( pair.Key, pair.Value, false );
+            TranslationManager.CurrentEndpoint.ReplaceAIsu( GetCacheKey( pair.Key, false ), pair.Value, true );
+         }
+         RefreshAIsu( edits );
+      }
+
+      internal void RefreshAIsu( Dictionary<string,string> edits )
+      {
+         if( !_isInTranslatedMode ) return;
+         foreach( var entry in ExtensionDataHelper.GetAllRegisteredObjects() )
+         {
+            if( !( entry.Value is TextTranslationInfo info ) || !info.IsKnownTextComponent || info.OriginalText.IsNullOrWhiteSpace() ) continue;
+            try
+            {
+               var key = GetCacheKey( info.OriginalText, false );
+               if( !edits.TryGetValue( info.OriginalText, out var value ) &&
+                   !edits.TryGetValue( key.TemplatedOriginal_Text, out value ) &&
+                   !edits.TryGetValue( key.TemplatedOriginal_Text_ExternallyTrimmed, out value ) ) continue;
+               var ui = entry.Key;
+               if( !ui.IsComponentActive() ) continue;
+               var current = ui.GetText( info );
+               if( current != info.OriginalText && current != info.TranslatedText ) continue;
+               info.UnresizeUI( ui );
+               SetTranslatedText( ui, key.Untemplate( value ), info.OriginalText, info );
+            }
+            catch( Exception e ) { XuaLogger.AutoTranslator.Warn( e, "Could not refresh AIsu text component." ); }
+         }
       }
 
       private void ReloadTranslations()

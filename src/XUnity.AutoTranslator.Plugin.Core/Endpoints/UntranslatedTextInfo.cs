@@ -26,6 +26,7 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
       /// The contextual untranslated text that preceeds the untranslated text.
       /// </summary>
       public List<string> ContextBefore { get; }
+      internal TranslationJob RuleJob { get; set; }
       internal AIsuCapture AIsu { get; set; }
 
       /// <summary>

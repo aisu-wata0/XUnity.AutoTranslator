@@ -93,6 +93,24 @@ With `SendMetadata=False`, the fork omits hierarchy, component, scene and fragme
 
 Missing, extra or empty results invalidate the batch. If one item fails, the server returns HTTP 503 with `{"error":"Translation unavailable"}`. Other items may already be cached. XUnity can retry individually or use a configured fallback. Never return an error message as translated text.
 
+## How dashboard edits reach a running game
+
+**Save translation** sends an update from both Memory and the **Edit in memory** dialog opened from Context or Monitor. The game must be running the bridge-enabled fork with `Endpoint=AIsu`. Open **XUnity** in the dashboard and check that the game appears under the selected profile and effective language pair.
+
+| Dashboard action | Browser request to Node | What Node queues |
+| --- | --- | --- |
+| Save translation | `POST /api/entry` | Saves the source and destination to memory and queues the edited text immediately. Keep the original source unchanged to update the same line. |
+| Retranslate or process selected | `POST /api/process` | Queues each successful result when it finishes. A locked entry sends its saved value without calling the model. Failed translations send nothing. |
+| Send to XUnity or Send saved to XUnity | `POST /api/push` | Resends the saved memory value, falling back to the latest completed or cached job for that source. Reports an error if no matching game or translation is available. |
+
+Node applies the profile's word wrapping and puts a separate `{id, src, dst}` command in each matching session's in-memory queue. **The game fetches the command** in the response to its next [poll](#post-apipoll), even if no new text is being translated. The fork updates its caches on the Unity thread, refreshes matching active components that still contain the original or previous translation, and queues a write to the generated translation file. The next poll acknowledges the command. The file watcher is independent of this exchange.
+
+### If an edit does not appear
+
+- Saving to memory can succeed with no game connected. Once the game appears in **XUnity**, use **Send saved to XUnity** to replay the edit. Check pending commands and any reported error there. The server does not replay all saved translations on connection.
+- With the Japanese kana filter enabled, an unlocked source containing no kana, such as `開始`, becomes a context-only entry even on manual retranslation. Save the desired translation directly or disable the filter before retranslating.
+- An acknowledgement confirms command handling. If the visible component has changed, is inactive, or displays a composed line containing the edited fragment, reopen the dialogue or menu. Bulk imports and deletions do not queue translation edits.
+
 ## POST /api/poll
 
 The game sends one poll at a time while AIsu is the current endpoint. It normally waits about one second after a response or 50 ms after a nonempty command. Translation traffic runs independently.

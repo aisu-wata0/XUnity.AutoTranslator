@@ -31,7 +31,7 @@ try {
         Copy-Item -LiteralPath "$project\bin\AIsu\$target\$dll" -Destination $dest.FullName
     }
     Copy-Item -LiteralPath LICENSE -Destination 'dist\AIsu\LICENSE'
-    & $compiler /nologo "/reference:$project\bin\AIsu\net35\$dll" "/out:$project\bin\AIsu\net35\Smoke.exe" test\AIsu\Smoke.cs
+    & $compiler /nologo /reference:libs\ExIni.dll "/reference:$project\bin\AIsu\net35\$dll" "/out:$project\bin\AIsu\net35\Smoke.exe" test\AIsu\Smoke.cs
     if ($LASTEXITCODE) { throw 'Smoke test compilation failed.' }
 } finally {
     Pop-Location

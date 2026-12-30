@@ -11,7 +11,7 @@ using XUnity.AutoTranslator.Plugin.Utilities;
 namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
 {
    // Built into the fork so component data never has to be correlated by text.
-   internal sealed class AIsuEndpoint : HttpEndpoint
+   internal sealed partial class AIsuEndpoint : HttpEndpoint, IMonoBehaviour_Update
    {
       public override string Id => "AIsu";
       public override string FriendlyName => "AIsu (local)";
@@ -20,6 +20,45 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
       private int _concurrency = 1, _batch = 1;
       private string _url, _profile;
       private bool _metadata;
+      private JSONObject _identity;
+
+      // Read once on the Unity thread. Older Unity versions omit several properties.
+      private static JSONObject GameIdentity()
+      {
+         var result = new JSONObject();
+         try { result["executable"] = Process.GetCurrentProcess().MainModule.FileName; }
+         catch( Exception )
+         {
+            try { result["executable"] = ApplicationInformation.StartupPath; }
+            catch( Exception ) { /* Retain the legacy game field. */ }
+         }
+         Type app;
+         try
+         {
+            app = Type.GetType( "UnityEngine.Application, UnityEngine.CoreModule", false )
+               ?? Type.GetType( "UnityEngine.Application, UnityEngine", false );
+         }
+         catch( Exception ) { return result; }
+         if( app == null ) return result;
+         foreach( var key in new[] { "productName", "companyName", "identifier", "version" } )
+         {
+            try
+            {
+               var value = app.GetProperty( key )?.GetValue( null, null ) as string;
+               if( !string.IsNullOrEmpty( value ) ) result[key.Replace( "Name", "" )] = value;
+            }
+            catch( Exception ) { /* Optional Unity metadata. */ }
+         }
+         return result;
+      }
+
+      private void AddIdentity( JSONObject body )
+      {
+         body["game"] = Settings.ApplicationName ?? "";
+         body["profile"] = _profile;
+         if( _metadata && !string.IsNullOrEmpty( Settings.ApplicationName ) )
+            foreach( var pair in _identity ) body[pair.Key] = pair.Value;
+      }
       private string[] _fastPaths, _typingPaths;
       internal int DelayMs, TypingDelayMs, MaxWaitMs;
 
@@ -30,7 +69,12 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
             var value = context.GetOrCreateSetting( Id, key, initial );
             return Math.Max( min, Math.Min( max, value ) );
          }
+         _settings = context;
+         _identity = GameIdentity();
+         _watchFile = context.GetOrCreateSetting( Id, "WatchFile", true );
          _url = "http://127.0.0.1:" + Read( "Port", 5724, 1, 65535 ) + "/api/xunity";
+         var url = context.GetOrCreateSetting( Id, "Url", _url );
+         if( Uri.TryCreate( url, UriKind.Absolute, out var local ) && local.Host == "127.0.0.1" && local.Scheme == "http" && local.AbsolutePath == "/api/xunity" && (local.Port != 5724 || _url == url) ) _url = local.AbsoluteUri;
          _profile = ( context.GetOrCreateSetting( Id, "Profile", "" ) ?? "" ).Trim();
          _metadata = context.GetOrCreateSetting( Id, "SendMetadata", true );
          _fastPaths = ( context.GetOrCreateSetting( Id, "FastPaths", "" ) ?? "" ).Split( '|' );
@@ -90,8 +134,8 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
       public override void OnCreateRequest( IHttpRequestCreationContext context )
       {
          var root = new JSONObject();
-         root["game"] = Settings.ApplicationName ?? "";
-         root["profile"] = _profile;
+         AddIdentity( root );
+         root["templates"] = true;
          root["from"] = context.SourceLanguage;
          root["to"] = context.DestinationLanguage;
          var items = new JSONArray();
@@ -119,6 +163,7 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
             }
             items.Add( item );
          }
+         Requests++; Sent += items.Count;
          root["items"] = items;
          var request = new XUnityWebRequest( "POST", _url, root.ToString() );
          request.Headers[HttpRequestHeader.ContentType] = "application/json; charset=utf-8";
@@ -135,6 +180,12 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
          for( int i = 0; i < translations.Length; i++ )
          {
             var value = result[i.ToString( System.Globalization.CultureInfo.InvariantCulture )];
+            if( value != null && value.IsObject && value["rule"].IsString )
+            {
+               var job = context.UntranslatedTextInfos[i].RuleJob;
+               if( job != null ) job.FromRule = true;
+               value = value["rule"];
+            }
             if( value == null || !value.IsString || string.IsNullOrEmpty( value.Value ) )
                throw new FormatException( "Missing AIsu translation for item " + i );
             translations[i] = value.Value;

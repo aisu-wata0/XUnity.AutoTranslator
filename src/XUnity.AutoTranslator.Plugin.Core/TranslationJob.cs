@@ -40,6 +40,7 @@ namespace XUnity.AutoTranslator.Plugin.Core
       public UntranslatedText Key { get; private set; }
 
       public UntranslatedTextInfo UntranslatedTextInfo { get; set; }
+      internal bool FromRule { get; set; }
       internal AIsuCapture AIsu { get; private set; }
 
       public string TranslatedText { get; set; }

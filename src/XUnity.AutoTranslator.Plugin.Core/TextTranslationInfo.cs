@@ -36,6 +36,7 @@ namespace XUnity.AutoTranslator.Plugin.Core
       public bool IsCurrentlySettingText { get; set; }
 
       public bool IsStabilizingText { get; set; }
+      internal string PendingAIsuText;
       internal int? AIsuStabilizationMs { get; set; }
       public bool IsKnownTextComponent { get; set; }
       public bool SupportsStabilization { get; set; }

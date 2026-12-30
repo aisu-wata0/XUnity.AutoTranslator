@@ -5,19 +5,19 @@ on:
     branches: [master]
     paths: ['.github/workflows/aisu-release.yml']
 
-concurrency: publish-aisu-5.6.4-1
+concurrency: publish-aisu-5.6.4-1-1
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.repository == 'aisu-wata0/XUnity.AutoTranslator' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Publish v5.6.4-aisu.1'))
+    if: github.repository == 'aisu-wata0/XUnity.AutoTranslator' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Publish v5.6.4.aisu.1.1'))
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: refs/tags/v5.6.4-aisu.1
+          ref: refs/tags/v5.6.4.aisu.1.1
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
@@ -31,7 +31,7 @@ jobs:
         with:
           name: packages
           path: |
-            dist/*.zip
+            dist/*.aisu.1.1.zip
             dist/SHA256SUMS.txt
             AIsu-release.md
           if-no-files-found: error
@@ -52,10 +52,12 @@ jobs:
           curl -fLsS --retry 3 -o "$font" "https://github.com/bbepis/XUnity.AutoTranslator/releases/download/v5.6.4/$font"
           echo "490e34a215d77db703fe3feab96a5fae537f6ba6967c798408f9a00c63057b04  $font" >> SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
+          mv "$font" "TMP_Font_AssetBundles_2026-12-01.5.6.4.aisu.1.1.7z"
+          sha256sum *.zip *.7z > SHA256SUMS-5.6.4.aisu.1.1.txt
       - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v5.6.4-aisu.1 --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "XUnity.AutoTranslator 5.6.4 — AIsu 1" --notes-file AIsu-release.md \
-            dist/*.zip dist/*.7z dist/SHA256SUMS.txt
+          gh release create v5.6.4.aisu.1.1 --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "XUnity.AutoTranslator 5.6.4 — AIsu 1.1" --notes-file AIsu-release.md \
+            dist/*.zip dist/*.7z dist/SHA256SUMS-5.6.4.aisu.1.1.txt

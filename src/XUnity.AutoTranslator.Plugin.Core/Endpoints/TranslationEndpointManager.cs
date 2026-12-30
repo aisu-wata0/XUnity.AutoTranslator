@@ -95,6 +95,7 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
 
       public bool TryGetTranslation( UntranslatedText key, out string value )
       {
+         if( Endpoint is AIsuEndpoint local && local.RuleValues.TryGetValue( key.TemplatedOriginal_Text, out value ) ) return true;
          bool result;
          string untemplated;
          string unmodifiedValue;
@@ -318,6 +319,8 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
          var prepared = info == null ? new UntranslatedTextInfo( untranslatedText )
             : new UntranslatedTextInfo( untranslatedText, info.ContextBefore, info.ContextAfter );
          prepared.AIsu = job.AIsu;
+         if( Endpoint is AIsuEndpoint ) prepared.RuleJob = job;
+         if( Endpoint is AIsuEndpoint local ) local.Remember( untranslatedText, job.Key );
          return prepared;
       }
 
@@ -504,7 +507,17 @@ namespace XUnity.AutoTranslator.Plugin.Core.Endpoints
          Manager.InvokeJobCompleted( job );
       }
 
-      private string PostProcessTranslation( UntranslatedText key, string translatedText, bool useTranslatorFriendlyArgs )
+      internal string ReplaceAIsu( UntranslatedText key, string value, bool fromFile )
+      {
+         var translated = fromFile ? value : PostProcessTranslation( key, value, true );
+         var source = key.TemplatedOriginal_Text;
+         if( _translations.TryGetValue( source, out var old ) && _reverseTranslations.TryGetValue( old, out var previous ) && previous == source )
+            _reverseTranslations.Remove( old );
+         AddTranslation( source, translated );
+         return translated;
+      }
+
+      internal string PostProcessTranslation( UntranslatedText key, string translatedText, bool useTranslatorFriendlyArgs )
       {
          var hasTranslation = !string.IsNullOrEmpty( translatedText );
          if( hasTranslation )
